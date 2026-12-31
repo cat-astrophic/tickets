@@ -983,3 +983,172 @@ colnames(st) <- cn
 
 datasummary_skim(st, fmt = '%.3f')
 
+# Composition of stops analysis data prep
+
+uniqons <- sort(unique(data$FIPS.x))
+uniqdates <- sort(unique(data$Date))
+uniqages <- sort(unique(data$AGENCY.NAME))
+
+c.pm <- c()
+c.wind <- c()
+c.speed <- c()
+c.temp <- c()
+c.rain <- c()
+c.mon <- c()
+c.week <- c()
+c.dow <- c()
+c.co <- c()
+c.age <- c()
+c.date <- c()
+c.stops <- c()
+c.tv <- c()
+c.ev <- c()
+c.cp <- c()
+
+for (f in uniqons) {
+  
+  print(f)
+  tmp <- data %>% filter(FIPS.x == f)
+  
+  for (x in uniqages) {
+    
+    xtmp <- tmp %>% filter(AGENCY.NAME == x)
+    
+    if (nrow(xtmp) > 0) {
+      
+      for (d in uniqdates) {
+        
+        dxtmp <- xtmp %>% filter(Date == d)
+        ass <- dxtmp %>% filter(REASON.FOR.STOP == 'Traffic Violation')
+        butt <- dxtmp %>% filter(REASON.FOR.STOP == 'Equipment Violation')
+        duke <- dxtmp %>% filter(REASON.FOR.STOP == 'Checkpoint')
+        
+        if (nrow(dxtmp) > 0) {
+          
+          c.pm <- c(c.pm, dxtmp$PMX[1])
+          c.wind <- c(c.wind, dxtmp$Wind[1])
+          c.speed <- c(c.speed, dxtmp$Speed[1])
+          c.temp <- c(c.temp, dxtmp$TEMP[1])
+          c.rain <- c(c.rain, dxtmp$Rain[1])
+          c.week <- c(c.week, dxtmp$WEEK[1])
+          c.mon <- c(c.mon, dxtmp$Month[1])
+          c.dow <- c(c.dow, dxtmp$DOW[1])
+          c.co <- c(c.co, f)
+          c.age <- c(c.age, x)
+          c.date <- c(c.date, d)
+          c.stops <- c(c.stops, nrow(dxtmp))
+          c.tv <- c(c.tv, nrow(ass) / nrow(dxtmp))
+          c.ev <- c(c.ev, nrow(butt) / nrow(dxtmp))
+          c.cp <- c(c.cp, nrow(duke) / nrow(dxtmp))
+          
+        }
+        
+      }
+      
+    }
+    
+  }
+  
+}
+
+i.hate.naming.shit <- as.data.frame(cbind(c.pm, c.wind, c.speed, c.temp, c.rain, c.mon,
+                                          c.week, c.dow, c.co, c.stops, c.tv, c.ev, c.cp))
+
+colnames(i.hate.naming.shit) <- c('PMX', 'Wind', 'Speed', 'Temp', 'Rain', 'Month',
+                                  'Week', 'DOW', 'FIPS', 'Stops', 'TV', 'EV', 'CP')
+
+i.hate.naming.shit$Icy <- as.integer(i.hate.naming.shit$Temp < 32) * i.hate.naming.shit$Rain
+i.hate.naming.shit$Wet <- i.hate.naming.shit$Rain + 2*i.hate.naming.shit$Icy
+i.hate.naming.shit$Agency <- c.age
+i.hate.naming.shit$Date <- c.date
+
+i.hate.naming.shit <- i.hate.naming.shit[which(complete.cases(i.hate.naming.shit)),]
+
+# Composition of stops analysis regressions
+
+z1 <- ivreg(TV ~ PMX + log(Stops) + Temp + I(Temp^2) + factor(Wet) + factor(Month) + factor(FIPS) + factor(DOW) + factor(Agency) | . - PMX + factor(Wind)*factor(FIPS) + Speed + factor(Week), data = i.hate.naming.shit)
+z2 <- ivreg(EV ~ PMX + log(Stops) + Temp + I(Temp^2) + factor(Wet) + factor(Month) + factor(FIPS) + factor(DOW) + factor(Agency) | . - PMX + factor(Wind)*factor(FIPS) + Speed + factor(Week), data = i.hate.naming.shit)
+z3 <- ivreg(CP ~ PMX + log(Stops) + Temp + I(Temp^2) + factor(Wet) + factor(Month) + factor(FIPS) + factor(DOW) + factor(Agency) | . - PMX + factor(Wind)*factor(FIPS) + Speed + factor(Week), data = i.hate.naming.shit)
+
+z1x <- coeftest(z1, vcov = vcovCL, cluster = ~FIPS + Date)
+z2x <- coeftest(z2, vcov = vcovCL, cluster = ~FIPS + Date)
+z3x <- coeftest(z3, vcov = vcovCL, cluster = ~FIPS + Date)
+
+# Saving results
+
+write.csv(stargazer(z1, z2, z3, type = 'text', omit = c('Wet', 'Month', 'FIPS', 'DOW', 'Agency')),
+          paste0(direc, 'results/composition_unadj.txt'), row.names = FALSE)
+
+write.csv(stargazer(z1x, z2x, z3x, type = 'text', omit = c('Wet', 'Month', 'FIPS', 'DOW', 'Agency')),
+          paste0(direc, 'results/composition.txt'), row.names = FALSE)
+
+# Model diagnostics for IV regressions to get first stage F-statistics
+
+sum_z1 <- summary(z1, diagnostics = TRUE)
+sum_z2 <- summary(z2, diagnostics = TRUE)
+sum_z3 <- summary(z3, diagnostics = TRUE)
+
+zf_stats <- as.data.frame(c(sum_z1[[12]][7], sum_z2[[12]][7], sum_z3[[12]][7]))
+
+colnames(zf_stats) <- c('F_STAT')
+
+write.csv(zf_stats, paste0(direc, 'results/f_stats_composition.txt'), row.names = FALSE)
+
+# Distribution of PM observations alongside regulatory standard
+
+ggplot(data, aes(x = PM)) +
+  geom_density(fill = 'aquamarine4', alpha = 0.666, bw = 'nrd') +
+  theme_bw() +
+  ggtitle('Density Function for Particulate Matter (PM)') +
+  ylab('Density') +
+  xlab('PM (micrograms per cubic meter)') +
+  theme(plot.title = element_text(hjust = 0.5)) +
+  geom_vline(xintercept = 15) + 
+  xlim(c(0,40))
+
+ggplot(data, aes(x = PM)) +
+  geom_histogram(fill = 'aquamarine4', alpha = 0.666, n = 40) +
+  theme_bw() +
+  ggtitle('Histogram for Particulate Matter (PM)') +
+  ylab('Frequency') +
+  xlab('PM (micrograms per cubic meter)') +
+  theme(plot.title = element_text(hjust = 0.5)) +
+  geom_vline(xintercept = 15) + 
+  xlim(c(0,40))
+
+# Calculate baseline probabilities and changes
+
+dat0 <- data %>% filter(PMX == 0) %>% filter(!is.na(Wind))
+dat1 <- data %>% filter(PMX == 1) %>% filter(!is.na(Wind))
+dat2 <- data %>% filter(!is.na(Wind))
+
+dat0x <- dat0 %>% filter(SEARCHED == 1)
+dat1x <- dat1 %>% filter(SEARCHED == 1)
+dat2x <- dat2 %>% filter(SEARCHED == 1)
+
+col0 <- c(mean(dat0$TICKETED), mean(dat0$ARRESTED), mean(dat0x$ARRESTED),
+          mean(dat0$SEARCHED), mean(dat0$VEHICLE_SEARCHED), mean(dat0$PERSON_SEARCHED))
+
+col1 <- c(mean(dat1$TICKETED), mean(dat1$ARRESTED), mean(dat1x$ARRESTED),
+          mean(dat1$SEARCHED), mean(dat1$VEHICLE_SEARCHED), mean(dat1$PERSON_SEARCHED))
+
+col2 <- c(mean(dat2$TICKETED), mean(dat2$ARRESTED), mean(dat2x$ARRESTED),
+          mean(dat2$SEARCHED), mean(dat2$VEHICLE_SEARCHED), mean(dat2$PERSON_SEARCHED))
+
+colb <- c(-0.009, 0.003, -0.071, 0.004, 0.003, 0.003)
+
+dat.df <- as.data.frame(cbind(col0, col1, col2, colb))
+
+dat.df$colpct <- dat.df$colb / dat.df$col2
+
+dat.df
+
+# > dat.df
+# col0       col1       col2   colb      colpct
+# 1 0.62592255 0.63373424 0.62788265 -0.009 -0.01433389
+# 2 0.01527326 0.01742058 0.01586380  0.003  0.18910982
+# 3 0.44207067 0.44717995 0.44383167 -0.071 -0.15997056
+# 4 0.02165373 0.02252175 0.02191816  0.004  0.18249706
+# 5 0.01550812 0.01511195 0.01542759  0.003  0.19445682
+# 6 0.01593871 0.01680562 0.01619752  0.003  0.18521350
+
